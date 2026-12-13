@@ -104,7 +104,7 @@ export async function subirArchivo(pacienteId: string, _: EstadoAccion, formData
     await pacienteDelConsultorio(pacienteId, u.consultorioId);
     const ext = path.extname(archivo.name).toLowerCase().replace(/[^.a-z0-9]/g, "").slice(0, 8);
     const clave = `${pacienteId}/${randomUUID()}${ext}`;
-    await guardarArchivo(clave, Buffer.from(await archivo.arrayBuffer()));
+    await guardarArchivo(clave, Buffer.from(await archivo.arrayBuffer()), archivo.type);
     const a = await db.archivo.create({
       data: {
         pacienteId,
