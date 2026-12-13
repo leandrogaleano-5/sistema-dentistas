@@ -1,36 +1,56 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Sistema de gestión para consultorios odontológicos
 
-## Getting Started
+Turnos, pacientes, historia clínica, archivos y caja para un consultorio con varios dentistas.
 
-First, run the development server:
+**Estado:** fase 1 (uso diario). El roadmap completo está en el documento del modelo base.
+
+## Qué hace la fase 1
+
+| Módulo | Qué incluye |
+| --- | --- |
+| Agenda | Vista diaria por profesional, horarios de atención, bloqueos (vacaciones, feriados), turnos con box, estados (reservado, confirmado, en sala, atendido, ausente, cancelado), reprogramación. La base impide superponer turnos del mismo profesional o del mismo box. |
+| Pacientes | Ficha con DNI, contacto (teléfono normalizado para WhatsApp), obra social, alergias destacadas, antecedentes y profesional de cabecera. Búsqueda por nombre, DNI o teléfono. |
+| Historia clínica | Atenciones con motivo, diagnóstico, evolución, indicaciones, próximo control y prestaciones por pieza y cara (FDI). No se puede editar ni borrar (Ley 26.529): lo impide un trigger en la base. |
+| Archivos | Radiografías, fotos, estudios y consentimientos por paciente, con descarga autenticada y auditada. |
+| Servicios | Catálogo con duración y precio particular, y cobertura por obra social con historial de aranceles. |
+| Caja | Apertura con efectivo inicial, cobros a pacientes (impactan en su cuenta corriente), gastos por categoría, totales por medio de pago y cierre con arqueo. |
+| Usuarios | Roles admin, profesional y recepción. Recepción no ve historia clínica ni archivos clínicos. Todo cambio sensible queda en la tabla `auditoria`. |
+
+## Tecnología
+
+Next.js 16 (App Router, Server Actions) · TypeScript · Prisma 7 · PostgreSQL 15+ · Tailwind CSS 4.
+
+## Cómo levantarlo en local
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env          # completá DATABASE_URL y SESSION_SECRET
+npm install
+npm run db:deploy             # crea las tablas
+npm run db:seed               # datos de ejemplo
+npm run dev                   # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Usuarios de ejemplo (contraseña `SEED_PASSWORD`, por defecto `cambiar123`):
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `admin@consultorio.local` · administración
+- `recepcion@consultorio.local` · recepción
+- `dra.perez@consultorio.local` y `dr.gomez@consultorio.local` · profesionales
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Cambiá las contraseñas antes de usarlo con datos reales.
 
-## Learn More
+## Estructura
 
-To learn more about Next.js, take a look at the following resources:
+```
+prisma/schema.prisma            modelo de datos
+prisma/migrations/              SQL, incluye restricciones que Prisma no expresa
+src/app/(app)/                  pantallas con sesión
+src/app/api/archivos/[id]       descarga protegida de archivos
+src/lib/                        base, sesión, formatos AR, caja, almacenamiento
+src/proxy.ts                    redirección al login
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Antes de producción
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Datos de salud: alojar en un proveedor con backups diarios cifrados y fuera del servidor.
+- Reemplazar `src/lib/almacenamiento.ts` por un bucket privado (S3, R2).
+- `SESSION_SECRET` largo y al azar; HTTPS obligatorio.

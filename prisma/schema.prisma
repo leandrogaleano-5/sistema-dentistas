@@ -1,0 +1,559 @@
+// Sistema de gestión para dentistas · modelo de datos
+// Basado en el modelo base v0.1 + boxes (consultorio con varios dentistas).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------
+enum RolUsuario {
+  admin
+  profesional
+  recepcion
+
+  @@map("rol_usuario")
+}
+
+enum EstadoTurno {
+  reservado
+  confirmado
+  en_sala
+  atendido
+  ausente
+  cancelado
+
+  @@map("estado_turno")
+}
+
+enum OrigenTurno {
+  recepcion
+  turnero_web
+  telefono
+  whatsapp
+
+  @@map("origen_turno")
+}
+
+enum EstadoSolicitud {
+  pendiente
+  agendada
+  descartada
+
+  @@map("estado_solicitud")
+}
+
+enum CaraDental {
+  oclusal
+  mesial
+  distal
+  vestibular
+  lingual_palatina
+  completa
+
+  @@map("cara_dental")
+}
+
+enum EstadoPlan {
+  borrador
+  presentado
+  aceptado
+  rechazado
+  en_curso
+  finalizado
+
+  @@map("estado_plan")
+}
+
+enum TipoArchivo {
+  radiografia
+  foto
+  estudio
+  consentimiento
+  receta
+  otro
+
+  @@map("tipo_archivo")
+}
+
+enum MedioPago {
+  efectivo
+  debito
+  credito
+  transferencia
+  mercado_pago
+  obra_social
+  otro
+
+  @@map("medio_pago")
+}
+
+enum TipoMovimiento {
+  ingreso
+  egreso
+
+  @@map("tipo_movimiento")
+}
+
+enum TipoCobertura {
+  obra_social
+  prepaga
+  particular
+
+  @@map("tipo_cobertura")
+}
+
+// ---------------------------------------------------------------------
+// Personas y acceso
+// ---------------------------------------------------------------------
+model Consultorio {
+  id          String   @id @default(uuid()) @db.Uuid
+  nombre      String
+  cuit        String?  @db.VarChar(13)
+  direccion   String?
+  telefono    String?
+  email       String?
+  zonaHoraria String   @default("America/Argentina/Buenos_Aires") @map("zona_horaria")
+  creadoEn    DateTime @default(now()) @map("creado_en") @db.Timestamptz
+
+  usuarios      Usuario[]
+  profesionales Profesional[]
+  boxes         Box[]
+  pacientes     Paciente[]
+  servicios     Servicio[]
+  turnos        Turno[]
+  solicitudes   SolicitudTurno[]
+  cajas         CajaSesion[]
+
+  @@map("consultorio")
+}
+
+model Usuario {
+  id            String     @id @default(uuid()) @db.Uuid
+  consultorioId String     @map("consultorio_id") @db.Uuid
+  email         String     @unique
+  passwordHash  String     @map("password_hash")
+  nombre        String
+  rol           RolUsuario
+  activo        Boolean    @default(true)
+  ultimoAcceso  DateTime?  @map("ultimo_acceso") @db.Timestamptz
+  creadoEn      DateTime   @default(now()) @map("creado_en") @db.Timestamptz
+
+  consultorio      Consultorio       @relation(fields: [consultorioId], references: [id])
+  profesional      Profesional?
+  auditorias       Auditoria[]
+  turnosCreados    Turno[]           @relation("TurnoCreadoPor")
+  archivosSubidos  Archivo[]
+  cajasAbiertas    CajaSesion[]      @relation("CajaAbiertaPor")
+  cajasCerradas    CajaSesion[]      @relation("CajaCerradaPor")
+  pagos            Pago[]
+  movimientos      MovimientoCaja[]
+
+  @@map("usuario")
+}
+
+model Profesional {
+  id            String  @id @default(uuid()) @db.Uuid
+  consultorioId String  @map("consultorio_id") @db.Uuid
+  usuarioId     String? @unique @map("usuario_id") @db.Uuid
+  nombre        String
+  apellido      String
+  matricula     String
+  especialidad  String?
+  colorAgenda   String  @default("#3B82F6") @map("color_agenda") @db.VarChar(7)
+  activo        Boolean @default(true)
+
+  consultorio         Consultorio          @relation(fields: [consultorioId], references: [id])
+  usuario             Usuario?             @relation(fields: [usuarioId], references: [id])
+  horarios            HorarioProfesional[]
+  bloqueos            BloqueoAgenda[]
+  turnos              Turno[]
+  atenciones          Atencion[]
+  planes              PlanTratamiento[]
+  pacientesCabecera   Paciente[]           @relation("ProfesionalCabecera")
+  solicitudesPreferido SolicitudTurno[]
+
+  @@map("profesional")
+}
+
+// Box o sillón: con varios dentistas, dos no pueden usar el mismo box a la vez.
+model Box {
+  id            String  @id @default(uuid()) @db.Uuid
+  consultorioId String  @map("consultorio_id") @db.Uuid
+  nombre        String
+  descripcion   String?
+  activo        Boolean @default(true)
+
+  consultorio Consultorio          @relation(fields: [consultorioId], references: [id])
+  horarios    HorarioProfesional[]
+  turnos      Turno[]
+
+  @@unique([consultorioId, nombre])
+  @@map("box")
+}
+
+model Auditoria {
+  id         BigInt   @id @default(autoincrement())
+  usuarioId  String?  @map("usuario_id") @db.Uuid
+  tabla      String
+  registroId String   @map("registro_id")
+  accion     String // crear | editar | anular | ver
+  cambios    Json?
+  ocurridoEn DateTime @default(now()) @map("ocurrido_en") @db.Timestamptz
+
+  usuario Usuario? @relation(fields: [usuarioId], references: [id])
+
+  @@index([tabla, registroId])
+  @@map("auditoria")
+}
+
+// ---------------------------------------------------------------------
+// Pacientes
+// ---------------------------------------------------------------------
+model ObraSocial {
+  id                   String         @id @default(uuid()) @db.Uuid
+  nombre               String         @unique
+  tipo                 TipoCobertura  @default(obra_social)
+  requiereAutorizacion Boolean        @default(false) @map("requiere_autorizacion")
+  activo               Boolean        @default(true)
+
+  pacientes  Paciente[]
+  coberturas ServicioCobertura[]
+
+  @@map("obra_social")
+}
+
+model Paciente {
+  id                    String    @id @default(uuid()) @db.Uuid
+  consultorioId         String    @map("consultorio_id") @db.Uuid
+  dni                   String?   @db.VarChar(12)
+  nombre                String
+  apellido              String
+  fechaNacimiento       DateTime? @map("fecha_nacimiento") @db.Date
+  sexo                  String?
+  telefono              String?
+  email                 String?
+  direccion             String?
+  obraSocialId          String?   @map("obra_social_id") @db.Uuid
+  nroAfiliado           String?   @map("nro_afiliado")
+  planCobertura         String?   @map("plan_cobertura")
+  alergias              String?
+  antecedentes          String?
+  profesionalCabeceraId String?   @map("profesional_cabecera_id") @db.Uuid
+  comoNosConocio        String?   @map("como_nos_conocio")
+  aceptaRecordatorios   Boolean   @default(true) @map("acepta_recordatorios")
+  activo                Boolean   @default(true)
+  creadoEn              DateTime  @default(now()) @map("creado_en") @db.Timestamptz
+
+  consultorio         Consultorio       @relation(fields: [consultorioId], references: [id])
+  obraSocial          ObraSocial?       @relation(fields: [obraSocialId], references: [id])
+  profesionalCabecera Profesional?      @relation("ProfesionalCabecera", fields: [profesionalCabeceraId], references: [id])
+  turnos              Turno[]
+  atenciones          Atencion[]
+  planes              PlanTratamiento[]
+  archivos            Archivo[]
+  pagos               Pago[]
+  solicitudes         SolicitudTurno[]
+
+  @@unique([consultorioId, dni])
+  @@index([consultorioId, apellido, nombre])
+  @@map("paciente")
+}
+
+// ---------------------------------------------------------------------
+// Servicios
+// ---------------------------------------------------------------------
+model Servicio {
+  id               String  @id @default(uuid()) @db.Uuid
+  consultorioId    String  @map("consultorio_id") @db.Uuid
+  codigo           String? @db.VarChar(20)
+  nombre           String
+  categoria        String?
+  duracionMin      Int     @default(30) @map("duracion_min")
+  precioParticular Decimal @default(0) @map("precio_particular") @db.Decimal(12, 2)
+  requierePieza    Boolean @default(false) @map("requiere_pieza")
+  activo           Boolean @default(true)
+
+  consultorio   Consultorio            @relation(fields: [consultorioId], references: [id])
+  coberturas    ServicioCobertura[]
+  turnos        Turno[]
+  prestaciones  PrestacionRealizada[]
+  itemsPlan     PlanTratamientoItem[]
+
+  @@map("servicio")
+}
+
+model ServicioCobertura {
+  servicioId    String   @map("servicio_id") @db.Uuid
+  obraSocialId  String   @map("obra_social_id") @db.Uuid
+  montoCubierto Decimal  @default(0) @map("monto_cubierto") @db.Decimal(12, 2)
+  copago        Decimal  @default(0) @db.Decimal(12, 2)
+  vigenteDesde  DateTime @default(now()) @map("vigente_desde") @db.Date
+
+  servicio   Servicio   @relation(fields: [servicioId], references: [id])
+  obraSocial ObraSocial @relation(fields: [obraSocialId], references: [id])
+
+  @@id([servicioId, obraSocialId, vigenteDesde])
+  @@map("servicio_cobertura")
+}
+
+// ---------------------------------------------------------------------
+// Agenda
+// ---------------------------------------------------------------------
+model HorarioProfesional {
+  id            String  @id @default(uuid()) @db.Uuid
+  profesionalId String  @map("profesional_id") @db.Uuid
+  boxId         String? @map("box_id") @db.Uuid
+  diaSemana     Int     @map("dia_semana") @db.SmallInt // 1 = lunes … 7 = domingo
+  horaDesde     String  @map("hora_desde") @db.VarChar(5) // "09:00"
+  horaHasta     String  @map("hora_hasta") @db.VarChar(5)
+  aceptaTurnero Boolean @default(true) @map("acepta_turnero")
+
+  profesional Profesional @relation(fields: [profesionalId], references: [id])
+  box         Box?        @relation(fields: [boxId], references: [id])
+
+  @@map("horario_profesional")
+}
+
+model BloqueoAgenda {
+  id            String   @id @default(uuid()) @db.Uuid
+  profesionalId String?  @map("profesional_id") @db.Uuid // null = todo el consultorio
+  desde         DateTime @db.Timestamptz
+  hasta         DateTime @db.Timestamptz
+  motivo        String?
+
+  profesional Profesional? @relation(fields: [profesionalId], references: [id])
+
+  @@map("bloqueo_agenda")
+}
+
+model Turno {
+  id                    String      @id @default(uuid()) @db.Uuid
+  consultorioId         String      @map("consultorio_id") @db.Uuid
+  pacienteId            String      @map("paciente_id") @db.Uuid
+  profesionalId         String      @map("profesional_id") @db.Uuid
+  boxId                 String?     @map("box_id") @db.Uuid
+  servicioId            String?     @map("servicio_id") @db.Uuid
+  inicio                DateTime    @db.Timestamptz
+  fin                   DateTime    @db.Timestamptz
+  estado                EstadoTurno @default(reservado)
+  origen                OrigenTurno @default(recepcion)
+  esPrimeraVez          Boolean     @default(false) @map("es_primera_vez")
+  motivo                String?
+  notas                 String?
+  recordatorioEnviadoEn DateTime?   @map("recordatorio_enviado_en") @db.Timestamptz
+  confirmadoEn          DateTime?   @map("confirmado_en") @db.Timestamptz
+  canceladoMotivo       String?     @map("cancelado_motivo")
+  creadoPorId           String?     @map("creado_por") @db.Uuid
+  creadoEn              DateTime    @default(now()) @map("creado_en") @db.Timestamptz
+
+  consultorio Consultorio      @relation(fields: [consultorioId], references: [id])
+  paciente    Paciente         @relation(fields: [pacienteId], references: [id])
+  profesional Profesional      @relation(fields: [profesionalId], references: [id])
+  box         Box?             @relation(fields: [boxId], references: [id])
+  servicio    Servicio?        @relation(fields: [servicioId], references: [id])
+  creadoPor   Usuario?         @relation("TurnoCreadoPor", fields: [creadoPorId], references: [id])
+  atencion    Atencion?
+  solicitud   SolicitudTurno?
+
+  @@index([profesionalId, inicio])
+  @@index([pacienteId, inicio(sort: Desc)])
+  @@map("turno")
+}
+
+model SolicitudTurno {
+  id                     String          @id @default(uuid()) @db.Uuid
+  consultorioId          String          @map("consultorio_id") @db.Uuid
+  nombre                 String
+  apellido               String
+  dni                    String?         @db.VarChar(12)
+  telefono               String
+  email                  String?
+  obraSocialTexto        String?         @map("obra_social_texto")
+  motivo                 String?
+  esUrgencia             Boolean         @default(false) @map("es_urgencia")
+  profesionalPreferidoId String?         @map("profesional_preferido_id") @db.Uuid
+  inicioSolicitado       DateTime?       @map("inicio_solicitado") @db.Timestamptz
+  estado                 EstadoSolicitud @default(pendiente)
+  pacienteId             String?         @map("paciente_id") @db.Uuid
+  turnoId                String?         @unique @map("turno_id") @db.Uuid
+  creadoEn               DateTime        @default(now()) @map("creado_en") @db.Timestamptz
+
+  consultorio          Consultorio  @relation(fields: [consultorioId], references: [id])
+  profesionalPreferido Profesional? @relation(fields: [profesionalPreferidoId], references: [id])
+  paciente             Paciente?    @relation(fields: [pacienteId], references: [id])
+  turno                Turno?       @relation(fields: [turnoId], references: [id])
+
+  @@map("solicitud_turno")
+}
+
+// ---------------------------------------------------------------------
+// Clínica
+// ---------------------------------------------------------------------
+// Una atención = una visita (evolución de la historia clínica). No se edita ni borra.
+model Atencion {
+  id             String    @id @default(uuid()) @db.Uuid
+  pacienteId     String    @map("paciente_id") @db.Uuid
+  profesionalId  String    @map("profesional_id") @db.Uuid
+  turnoId        String?   @unique @map("turno_id") @db.Uuid
+  fecha          DateTime  @default(now()) @db.Timestamptz
+  motivoConsulta String?   @map("motivo_consulta")
+  diagnostico    String?
+  evolucion      String?
+  indicaciones   String?
+  proximoControl DateTime? @map("proximo_control") @db.Date
+  creadoEn       DateTime  @default(now()) @map("creado_en") @db.Timestamptz
+
+  paciente     Paciente              @relation(fields: [pacienteId], references: [id])
+  profesional  Profesional           @relation(fields: [profesionalId], references: [id])
+  turno        Turno?                @relation(fields: [turnoId], references: [id])
+  prestaciones PrestacionRealizada[]
+  archivos     Archivo[]
+
+  @@index([pacienteId, fecha(sort: Desc)])
+  @@map("atencion")
+}
+
+model PlanTratamiento {
+  id            String     @id @default(uuid()) @db.Uuid
+  pacienteId    String     @map("paciente_id") @db.Uuid
+  profesionalId String     @map("profesional_id") @db.Uuid
+  titulo        String
+  estado        EstadoPlan @default(borrador)
+  total         Decimal    @default(0) @db.Decimal(12, 2)
+  validoHasta   DateTime?  @map("valido_hasta") @db.Date
+  aceptadoEn    DateTime?  @map("aceptado_en") @db.Timestamptz
+  notas         String?
+  creadoEn      DateTime   @default(now()) @map("creado_en") @db.Timestamptz
+
+  paciente    Paciente              @relation(fields: [pacienteId], references: [id])
+  profesional Profesional           @relation(fields: [profesionalId], references: [id])
+  items       PlanTratamientoItem[]
+
+  @@map("plan_tratamiento")
+}
+
+model PlanTratamientoItem {
+  id         String      @id @default(uuid()) @db.Uuid
+  planId     String      @map("plan_id") @db.Uuid
+  servicioId String      @map("servicio_id") @db.Uuid
+  pieza      Int?        @db.SmallInt // FDI 11–85
+  cara       CaraDental?
+  precio     Decimal     @db.Decimal(12, 2)
+  orden      Int         @default(1) @db.SmallInt
+  realizado  Boolean     @default(false)
+
+  plan         PlanTratamiento       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  servicio     Servicio              @relation(fields: [servicioId], references: [id])
+  prestaciones PrestacionRealizada[]
+
+  @@map("plan_tratamiento_item")
+}
+
+model PrestacionRealizada {
+  id                String      @id @default(uuid()) @db.Uuid
+  atencionId        String      @map("atencion_id") @db.Uuid
+  servicioId        String      @map("servicio_id") @db.Uuid
+  planItemId        String?     @map("plan_item_id") @db.Uuid
+  pieza             Int?        @db.SmallInt
+  cara              CaraDental?
+  precio            Decimal     @db.Decimal(12, 2) // precio del momento, no el de lista
+  aCargoObraSocial  Decimal     @default(0) @map("a_cargo_obra_social") @db.Decimal(12, 2)
+  aCargoPaciente    Decimal     @default(0) @map("a_cargo_paciente") @db.Decimal(12, 2)
+  nroAutorizacion   String?     @map("nro_autorizacion")
+  notas             String?
+
+  atencion Atencion             @relation(fields: [atencionId], references: [id])
+  servicio Servicio             @relation(fields: [servicioId], references: [id])
+  planItem PlanTratamientoItem? @relation(fields: [planItemId], references: [id])
+
+  @@map("prestacion_realizada")
+}
+
+model Archivo {
+  id             String      @id @default(uuid()) @db.Uuid
+  pacienteId     String      @map("paciente_id") @db.Uuid
+  atencionId     String?     @map("atencion_id") @db.Uuid
+  tipo           TipoArchivo @default(otro)
+  nombreOriginal String      @map("nombre_original")
+  storageKey     String      @unique @map("storage_key")
+  mimeType       String      @map("mime_type")
+  tamanoBytes    Int         @map("tamano_bytes")
+  pieza          Int?        @db.SmallInt
+  descripcion    String?
+  subidoPorId    String?     @map("subido_por") @db.Uuid
+  subidoEn       DateTime    @default(now()) @map("subido_en") @db.Timestamptz
+
+  paciente  Paciente  @relation(fields: [pacienteId], references: [id])
+  atencion  Atencion? @relation(fields: [atencionId], references: [id])
+  subidoPor Usuario?  @relation(fields: [subidoPorId], references: [id])
+
+  @@index([pacienteId, subidoEn(sort: Desc)])
+  @@map("archivo")
+}
+
+// ---------------------------------------------------------------------
+// Caja
+// ---------------------------------------------------------------------
+model CajaSesion {
+  id              String    @id @default(uuid()) @db.Uuid
+  consultorioId   String    @map("consultorio_id") @db.Uuid
+  abiertaPorId    String    @map("abierta_por") @db.Uuid
+  abiertaEn       DateTime  @default(now()) @map("abierta_en") @db.Timestamptz
+  saldoInicial    Decimal   @default(0) @map("saldo_inicial") @db.Decimal(12, 2)
+  cerradaPorId    String?   @map("cerrada_por") @db.Uuid
+  cerradaEn       DateTime? @map("cerrada_en") @db.Timestamptz
+  efectivoContado Decimal?  @map("efectivo_contado") @db.Decimal(12, 2)
+  observaciones   String?
+
+  consultorio Consultorio      @relation(fields: [consultorioId], references: [id])
+  abiertaPor  Usuario          @relation("CajaAbiertaPor", fields: [abiertaPorId], references: [id])
+  cerradaPor  Usuario?         @relation("CajaCerradaPor", fields: [cerradaPorId], references: [id])
+  movimientos MovimientoCaja[]
+
+  @@map("caja_sesion")
+}
+
+model Pago {
+  id              String    @id @default(uuid()) @db.Uuid
+  pacienteId      String    @map("paciente_id") @db.Uuid
+  fecha           DateTime  @default(now()) @db.Timestamptz
+  monto           Decimal   @db.Decimal(12, 2)
+  medio           MedioPago
+  referencia      String?
+  comprobanteNro  String?   @map("comprobante_nro")
+  anulado         Boolean   @default(false)
+  registradoPorId String?   @map("registrado_por") @db.Uuid
+
+  paciente      Paciente        @relation(fields: [pacienteId], references: [id])
+  registradoPor Usuario?        @relation(fields: [registradoPorId], references: [id])
+  movimiento    MovimientoCaja?
+
+  @@map("pago")
+}
+
+model MovimientoCaja {
+  id              String         @id @default(uuid()) @db.Uuid
+  cajaSesionId    String         @map("caja_sesion_id") @db.Uuid
+  tipo            TipoMovimiento
+  concepto        String
+  categoria       String?
+  monto           Decimal        @db.Decimal(12, 2)
+  medio           MedioPago
+  pagoId          String?        @unique @map("pago_id") @db.Uuid
+  anulado         Boolean        @default(false)
+  registradoPorId String?        @map("registrado_por") @db.Uuid
+  registradoEn    DateTime       @default(now()) @map("registrado_en") @db.Timestamptz
+
+  cajaSesion    CajaSesion @relation(fields: [cajaSesionId], references: [id])
+  pago          Pago?      @relation(fields: [pagoId], references: [id])
+  registradoPor Usuario?   @relation(fields: [registradoPorId], references: [id])
+
+  @@map("movimiento_caja")
+}
